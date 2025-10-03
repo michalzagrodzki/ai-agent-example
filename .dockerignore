@@ -9,7 +9,9 @@ build
 ci
 coverage
 node_modules
+frontend/node_modules
+npm-debug.log
+yarn-error.log
 .git
 .gitignore
-Dockerfile
 **/__pycache__
