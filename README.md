@@ -1,4 +1,4 @@
-# AI Agentic Demo
+# AI Agentic Demo using LangGraph
 
 ## Purpose
 This repository showcases a deterministic, two-agent workflow that fetches todos from a public API and ingests them into an in-memory sink service. The goal is to provide a minimal, reproducible template for building LangGraph-driven orchestrators that coordinate specialized agents while keeping the implementation approachable for local development and containerized deployments.
