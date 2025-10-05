@@ -87,3 +87,20 @@ def test_orchestrator_handles_sink_failure(
     assert response.status_code == 502
     detail = response.json()["detail"]
     assert any("PostAgent" in entry for entry in detail)
+
+
+def test_query_endpoint_allows_preflight() -> None:
+    client = TestClient(orchestrator_app)
+    response = client.options(
+        "/query",
+        headers={
+            "origin": "http://example.com",
+            "access-control-request-method": "POST",
+        },
+    )
+
+    assert response.status_code == 200
+    allow_origin = response.headers.get("access-control-allow-origin")
+    assert allow_origin in {"*", "http://example.com"}
+    allow_methods = response.headers.get("access-control-allow-methods", "")
+    assert "POST" in allow_methods

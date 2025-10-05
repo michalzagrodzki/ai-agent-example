@@ -1,12 +1,39 @@
 from __future__ import annotations
 
+from os import getenv
+
 from fastapi import FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 
 from orchestrator.graph import graph
 from orchestrator.intent import prepare_state
 from orchestrator.models import QueryRequest, QueryResponse
 
 app = FastAPI(title="Agentic Orchestrator")
+
+
+allowed_origins = getenv("CORS_ALLOW_ORIGINS", "*")
+allow_credentials_env = getenv("CORS_ALLOW_CREDENTIALS", "false").lower()
+allow_credentials = allow_credentials_env in {"1", "true", "yes"}
+
+if allowed_origins == "*":
+    cors_origins = ["*"]
+else:
+    cors_origins = [origin.strip() for origin in allowed_origins.split(",") if origin.strip()]
+
+if not cors_origins:
+    cors_origins = ["*"]
+
+if cors_origins == ["*"] and allow_credentials:
+    allow_credentials = False
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=cors_origins,
+    allow_credentials=allow_credentials,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.get("/health")
