@@ -30,6 +30,18 @@ def test_prepare_state_recognizes_ingest(monkeypatch: pytest.MonkeyPatch) -> Non
     assert state.limit == 5
 
 
+def test_prepare_state_falls_back_when_llm_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    def broken_llm(message: str) -> IntentResult:  # noqa: ARG001
+        raise RuntimeError("llm down")
+
+    monkeypatch.setattr(intent, "_classify_with_llm", broken_llm)
+    monkeypatch.delenv("FETCH_URL", raising=False)
+    monkeypatch.delenv("SINK_URL", raising=False)
+
+    state = prepare_state("ingest todos")
+    assert state.limit == 5
+
+
 def test_prepare_state_respects_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     _disable_llm(monkeypatch)
     monkeypatch.delenv("FETCH_URL", raising=False)

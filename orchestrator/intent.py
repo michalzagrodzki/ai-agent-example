@@ -1,12 +1,17 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 from dataclasses import dataclass
 from typing import Final
 
-from openai import OpenAI
+try:  # noqa: SIM105 - compatibility shim for older openai versions
+    from openai import OpenAI, OpenAIError
+except ImportError:  # pragma: no cover - fallback for legacy clients
+    from openai import OpenAI  # type: ignore
+    from openai.error import OpenAIError  # type: ignore
 
 from orchestrator import prompts
 from orchestrator.models import OrchestratorState
@@ -15,6 +20,9 @@ _SUPPORTED_KEYWORDS: Final[tuple[str, ...]] = ("ingest", "import", "sync")
 _REQUIRED_TOPIC: Final[str] = "todo"
 _DEFAULT_LIMIT: Final[int] = 5
 _MAX_LIMIT: Final[int] = 10
+
+
+logger = logging.getLogger("orchestrator.intent")
 
 
 @dataclass(slots=True)
@@ -30,19 +38,47 @@ def prepare_state(message: str) -> OrchestratorState:
         raise ValueError("Message is empty")
 
     normalized_lower = normalized.lower()
+    logger.info("Preparing orchestrator state", extra={"normalized": normalized_lower})
 
     try:
         classification = _classify_with_llm(message)
-    except Exception:  # noqa: BLE001 - fall back to heuristics if LLM call fails
+    except OpenAIError as exc:
+        logger.warning(
+            "LLM classification failed, falling back to heuristics: %s",
+            getattr(exc, "message", str(exc)),
+        )
+        classification = None
+    except Exception as exc:  # noqa: BLE001 - fall back to heuristics if LLM call fails
+        logger.warning(
+            "LLM classification failed, falling back to heuristics: %s",
+            str(exc),
+        )
         classification = None
 
     if classification is None:
         classification = _heuristic_classification(normalized_lower)
+        logger.info(
+            "Applied heuristic classification",
+            extra={
+                "supported": classification.supported,
+                "limit": classification.limit,
+            },
+        )
+    else:
+        logger.info(
+            "LLM classification result",
+            extra={
+                "supported": classification.supported,
+                "limit": classification.limit,
+            },
+        )
 
     if not classification.supported:
+        logger.warning("Unsupported request detected")
         raise ValueError("Message does not contain a supported ingest request")
 
     limit = _normalize_limit(classification.limit, normalized_lower)
+    logger.info("Final limit determined", extra={"limit": limit})
 
     return OrchestratorState(
         message=message,
@@ -55,22 +91,59 @@ def prepare_state(message: str) -> OrchestratorState:
 
 def _classify_with_llm(message: str) -> IntentResult | None:
     api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key:
+    if not api_key or api_key.strip().lower() in {"", "replace-me"}:
+        logger.debug("Skipping LLM classification due to missing or placeholder API key")
         return None
 
     client = OpenAI(api_key=api_key)
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     prompt = prompts.INTENT_CLASSIFIER_PROMPT.format(message=message)
 
-    response = client.responses.create(
-        model=model,
-        input=prompt,
-        temperature=0,
-        response_format={"type": "json_object"},
-    )
-
+    logger.info("Calling LLM classifier", extra={"model": model})
+    logger.debug("LLM prompt", extra={"prompt": prompt})
+    try:
+        response = client.responses.create(
+            model=model,
+            input=[
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": prompt,
+                        }
+                    ],
+                }
+            ],
+            temperature=0,
+            response_format={"type": "json_object"},
+        )
+    except TypeError as exc:
+        if "response_format" not in str(exc):
+            raise
+        logger.debug(
+            "Retrying LLM classification without response_format due to client compatibility",
+            extra={"error": str(exc)},
+        )
+        response = client.responses.create(
+            model=model,
+            input=prompt,
+            temperature=0,
+        )
+        response = client.responses.create(
+            model=model,
+            input=prompt,
+            temperature=0,
+        )
     content = _extract_text(response)
-    data = json.loads(content)
+    try:
+        data = json.loads(content)
+    except json.JSONDecodeError as exc:
+        logger.debug(
+            "LLM response was not valid JSON",
+            extra={"error": str(exc), "content": content},
+        )
+        return None
     supported = bool(data.get("supported", False))
     limit = data.get("limit")
     if isinstance(limit, str) and limit.isdigit():
@@ -101,12 +174,17 @@ def _extract_text(response: object) -> str:
 def _heuristic_classification(message: str) -> IntentResult:
     supported = _is_ingest_request(message)
     limit = _extract_limit(message) if supported else None
+    logger.debug(
+        "Heuristic classification applied",
+        extra={"supported": supported, "limit": limit},
+    )
     return IntentResult(supported=supported, limit=limit)
 
 
 def _normalize_limit(candidate: int | None, message: str) -> int:
     if isinstance(candidate, int) and 1 <= candidate <= _MAX_LIMIT:
         return candidate
+    logger.debug("Normalizing limit from message", extra={"candidate": candidate})
     return _extract_limit(message)
 
 
