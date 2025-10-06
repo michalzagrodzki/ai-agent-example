@@ -7,13 +7,8 @@ import re
 from dataclasses import dataclass
 from typing import Final
 
-try:  # noqa: SIM105 - compatibility shim for older openai versions
-    from openai import OpenAI, OpenAIError
-except ImportError:  # pragma: no cover - fallback for legacy clients
-    from openai import OpenAI  # type: ignore
-    from openai.error import OpenAIError  # type: ignore
-
 from orchestrator import prompts
+from orchestrator.adapters import MissingOpenAIKeyError, OpenAIError, get_openai_client
 from orchestrator.models import OrchestratorState
 
 _SUPPORTED_KEYWORDS: Final[tuple[str, ...]] = ("ingest", "import", "sync")
@@ -91,11 +86,12 @@ def prepare_state(message: str) -> OrchestratorState:
 
 def _classify_with_llm(message: str) -> IntentResult | None:
     api_key = os.getenv("OPENAI_API_KEY")
-    if not api_key or api_key.strip().lower() in {"", "replace-me"}:
+    try:
+        client = get_openai_client(api_key)
+    except MissingOpenAIKeyError:
         logger.debug("Skipping LLM classification due to missing or placeholder API key")
         return None
 
-    client = OpenAI(api_key=api_key)
     model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
     prompt = prompts.INTENT_CLASSIFIER_PROMPT.format(message=message)
 
